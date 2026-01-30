@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CodeRefine | AI Code Reviewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Inter:wght@400;600&display=swap"
+        rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+
+        .code-editor {
+            font-family: 'JetBrains Mono', monospace;
+            background: #1e293b;
+            border: 1px solid #334155;
+        }
+    </style>
+</head>
+
+<body class="h-screen flex flex-col overflow-hidden">
+
+    <header class="bg-slate-800 border-b border-slate-700 p-4 flex justify-between items-center">
+        <div class="flex items-center gap-2">
+            <span class="text-2xl">⚡</span>
+            <h1 class="font-bold text-lg text-blue-400">CodeRefine</h1>
+        </div>
+        <div id="status" class="text-xs px-2 py-1 rounded bg-red-500/20 text-red-300 border border-red-500/50">
+            🔴 Backend Offline
+        </div>
+    </header>
+
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-4 p-4 min-h-0">
+
+        <div class="flex flex-col gap-2">
+            <div class="flex justify-between">
+                <label class="text-sm font-semibold text-slate-400">INPUT CODE</label>
+                <select id="language" class="bg-slate-700 text-xs p-1 rounded">
+                    <option value="Python">Python</option>
+                    <option value="JavaScript">JavaScript</option>
+                    <option value="Java">Java</option>
+                </select>
+            </div>
+            <textarea id="sourceCode"
+                class="code-editor w-full h-full p-4 text-sm text-slate-300 resize-none rounded-lg focus:outline-none focus:border-blue-500"
+                placeholder="Paste code here...">
+def calculate(a,b):
+    print(a+b)</textarea>
+            <button onclick="analyzeCode()" id="analyzeBtn"
+                class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 rounded-lg transition-all">
+                🚀 Analyze Code
+            </button>
+        </div>
+
+        <div class="flex flex-col gap-2 bg-slate-900/50 p-4 rounded-lg border border-slate-800 overflow-y-auto">
+            <label class="text-sm font-semibold text-slate-400">ANALYSIS REPORT</label>
+
+            <div id="loader" class="hidden text-center mt-10 text-blue-400 animate-pulse">
+                Thinking...
+            </div>
+
+            <div id="staticBox" class="hidden bg-yellow-900/20 p-3 rounded border border-yellow-700/50 mb-2">
+                <h3 class="text-yellow-500 text-xs font-bold uppercase mb-1">⚠️ Issues Detected</h3>
+                <ul id="staticList" class="text-xs text-yellow-200 list-disc pl-4"></ul>
+            </div>
+
+            <div id="aiBox" class="hidden">
+                <h3 class="text-green-500 text-xs font-bold uppercase mb-1">💡 AI Suggestions</h3>
+                <p id="aiText" class="text-sm text-slate-300 whitespace-pre-wrap leading-relaxed"></p>
+            </div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+            <div class="flex justify-between items-center">
+                <label class="text-sm font-semibold text-slate-400">REFACTORED CODE</label>
+                <button id="copyBtn" onclick="copyToClipboard()"
+                    class="text-xs flex items-center gap-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-3 py-1 rounded transition-colors">
+                    📋 Copy
+                </button>
+            </div>
+            <textarea id="resultCode" readonly
+                class="code-editor w-full h-full p-4 text-sm text-green-300 resize-none rounded-lg"
+                placeholder="// Output will appear here..."></textarea>
+        </div>
+
+    </main>
+
+    <script>
+        // Check if Backend is alive immediately
+        async function checkBackend() {
+            const statusEl = document.getElementById('status');
+            try {
+                const res = await fetch('http://127.0.0.1:8000/');
+                if (res.ok) {
+                    statusEl.innerText = "🟢 Backend Online";
+                    statusEl.className = "text-xs px-2 py-1 rounded bg-green-500/20 text-green-300 border border-green-500/50";
+                }
+            } catch (e) {
+                console.log("Backend not reachable");
+            }
+        }
+        checkBackend();
+
+        async function analyzeCode() {
+            const code = document.getElementById('sourceCode').value;
+            const language = document.getElementById('language').value;
+            const btn = document.getElementById('analyzeBtn');
+            const loader = document.getElementById('loader');
+
+            // UI Reset
+            document.getElementById('staticBox').classList.add('hidden');
+            document.getElementById('aiBox').classList.add('hidden');
+            document.getElementById('resultCode').value = '';
+
+            btn.disabled = true;
+            btn.innerText = "Analyzing...";
+            loader.classList.remove('hidden');
+
+            try {
+                const response = await fetch('http://127.0.0.1:8000/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code, language })
+                });
+
+                const data = await response.json();
+
+                // 🛑 SAFETY CHECK: Did the backend send valid data?
+                if (!data.refactored_code) {
+                    document.getElementById('resultCode').value = "❌ ERROR: Backend returned incomplete data.\n\nRaw Response:\n" + JSON.stringify(data, null, 2);
+                    return;
+                }
+
+                // Fill Data
+                document.getElementById('resultCode').value = data.refactored_code;
+
+                if (data.explanation) {
+                    document.getElementById('aiText').innerText = data.explanation;
+                    document.getElementById('aiBox').classList.remove('hidden');
+                }
+
+                if (data.issues && data.issues.length > 0) {
+                    const list = document.getElementById('staticList');
+                    list.innerHTML = '';
+                    data.issues.forEach(i => {
+                        const li = document.createElement('li');
+                        li.innerText = i;
+                        list.appendChild(li);
+                    });
+                    document.getElementById('staticBox').classList.remove('hidden');
+                }
+
+            } catch (err) {
+                document.getElementById('resultCode').value = "❌ NETWORK ERROR: Is the server running?\n\nTry running 'python main.py' in your terminal.";
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "🚀 Analyze Code";
+                loader.classList.add('hidden');
+            }
+        }
+
+        function copyToClipboard() {
+            const codeBox = document.getElementById("resultCode");
+            if (!codeBox.value) return;
+
+            navigator.clipboard.writeText(codeBox.value).then(() => {
+                const btn = document.getElementById("copyBtn");
+                const originalHTML = btn.innerHTML;
+                btn.innerHTML = "✅ Copied!";
+                setTimeout(() => {
+                    btn.innerHTML = originalHTML;
+                }, 2000);
+            }).catch(err => {
+                console.error('Failed to copy: ', err);
+            });
+        }
+    </script>
+</body>
+
+</html>
